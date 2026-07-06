@@ -13,15 +13,15 @@ import { environment } from '../../../environments/environment';
       <span class="brand">SetlistApp</span>
       <span class="spacer"></span>
       @if (auth.user()) {
-        <span class="user">{{ auth.user()?.email || 'Sesión activa' }}</span>
+        <span class="user">{{ auth.user()?.email || 'Signed in' }}</span>
         <button mat-stroked-button color="primary" (click)="onSignOut()">
           <mat-icon>logout</mat-icon>
-          Salir
+          Sign out
         </button>
       } @else {
         <button mat-flat-button color="primary" [disabled]="!auth.initialized()" (click)="onSignIn()">
           <mat-icon>login</mat-icon>
-          Conectar Google Drive
+          Connect Google Drive
         </button>
       }
     </mat-toolbar>

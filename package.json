@@ -5,6 +5,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "build:surge": "ng build && node -e \"const fs=require('fs'),p='dist/setlist-app/browser/index.html';const i=fs.readFileSync(p);fs.writeFileSync('dist/setlist-app/browser/200.html',i);fs.writeFileSync('dist/setlist-app/browser/404.html',i);console.log('surge fallbacks written');\"",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },

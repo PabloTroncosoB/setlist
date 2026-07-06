@@ -1,12 +1,12 @@
 # SetlistApp
 
-Single-page Angular app to manage musical setlists: songs and pauses (interludios), drag-to-reorder, MusicBrainz duration lookup, Google sign-in and Google Drive sync.
+Single-page Angular app to manage musical setlists: songs and pauses (interludios), drag-to-reorder, iTunes duration lookup, Google sign-in and Google Drive sync.
 
 ## Features
 
 - Create, rename, and delete multiple setlists.
 - Add, edit, reorder (drag-and-drop), and remove **songs** and **pauses (interludios)** with the same hierarchy.
-- Each song has a **Tiempo** button that queries MusicBrainz and lets you pick a version (artist + duration). Manual entry fallback is also supported.
+- Each song has a **Tiempo** button that queries the [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html) and lets you pick a version (artist + duration + album + year). Live covers and karaoke are de-prioritized so the original studio version ranks first. Manual entry fallback is also supported.
 - Total duration summary at the bottom of each setlist.
 - Print button renders a clean printable view (title + ordered list + total) and triggers the browser print dialog.
 - **Local-first**: all changes are saved to `localStorage` immediately.
@@ -29,14 +29,13 @@ src/
    ├─ app.routes.ts
    ├─ models/
    │  ├─ setlist.model.ts
-   │  └─ mb-recording.model.ts
+   │  └─ itunes.model.ts
    ├─ services/
    │  ├─ storage.service.ts        # localStorage CRUD
    │  ├─ setlist.service.ts        # domain logic + write-through sync
    │  ├─ google-auth.service.ts    # GIS initialization, token management
    │  ├─ drive.service.ts          # Drive API (multipart upload via REST)
-   │  ├─ musicbrainz.service.ts    # 1 req/sec rate-limited search
-   │  └─ print.service.ts          # (placeholder)
+   │  └─ itunes.service.ts         # iTunes Search (CORS-friendly, free, no auth)
    ├─ components/
    │  ├─ sign-in-button/
    │  └─ time-picker-dialog/
@@ -87,25 +86,44 @@ npm start
 # open http://localhost:4200
 ```
 
-The dev server uses `proxy.conf.json` to forward `/mb/*` requests to MusicBrainz so the browser can call the API without being blocked by CORS.
+The dev server serves the Angular SPA at `http://localhost:4200`. Duration lookups go through the public iTunes Search API directly from the browser — no proxy, no API key, no auth required.
 
 ### Build
 
 ```bash
 npm run build
-# output: dist/setlist-app
+# output: dist/setlist-app/browser
 ```
 
 If you set a production `googleClientId`, the production build is used.
 
-### MusicBrainz in production
+### Deploy to Surge.sh
 
-MusicBrainz does not send `Access-Control-Allow-Origin` headers, so a browser SPA cannot call it directly. The default `environment.prod.ts` points to `https://musicbrainz.org/ws/2`, which will only work in a desktop browser if the user installs a CORS-allowing extension, or in a deployed environment where you set up your own reverse proxy.
+Surge.sh is a static host and does **not** rewrite unknown paths to `index.html`, so Angular routes like `/setlist/:id` and `/share` would return a 404. Two workarounds are needed:
 
-Two options for production:
+1. Use the `build:surge` script which copies `index.html` to `200.html` and `404.html` so Surge falls back to the SPA on any unknown path:
 
-1. **Reverse proxy**: deploy this app behind nginx/Caddy and forward `/mb/*` to `https://musicbrainz.org/ws/2/`. Then set `musicBrainzBaseUrl` in `environment.prod.ts` to `/mb`.
-2. **Public CORS proxy**: replace `musicBrainzBaseUrl` with a full URL like `https://your-cors-proxy.example.com/musicbrainz?url=`. Note that the free `corsproxy.io` now blocks anonymous use; alternatives like `https://cors.sh/` require account setup. Pick a provider you trust — all queries are proxied through it.
+   ```bash
+   npm run build:surge
+   ```
+
+2. Upload with [Surge](https://surge.sh) and add a `CNAME` plus redirects file. A minimal `surge.sh/_redirects` is not required if `200.html` is present, but if you want clean URLs you can also add:
+
+   ```
+   /share    /index.html  200
+   ```
+
+   Then deploy:
+
+   ```bash
+   npx surge dist/setlist-app/browser setlist-pab.surge.sh
+   ```
+
+If deploying to **Netlify**, **Vercel**, or **GitHub Pages**, they handle SPA fallback automatically — `npm run build` is enough.
+
+### Music metadata source
+
+This app uses the [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html) (`https://itunes.apple.com/search`). iTunes is free for read-only queries, requires no API key, and properly returns `Access-Control-Allow-Origin` matching the request origin, so the browser can call it directly from any static host (Surge.sh, Netlify, Vercel, GitHub Pages, etc.). Results are sorted by a small heuristic that prefers studio versions over live / karaoke / covers, with artist, album title, release year, and duration included on every match.
 
 ## Data model
 
@@ -116,7 +134,7 @@ type Song = {
   title: string;
   artist?: string;
   durationMs?: number;
-  mbRecordingId?: string;
+  sourceId?: string;
 };
 type Pause = {
   id: string;
@@ -160,8 +178,7 @@ On Drive each setlist is `setlists/<id>.json` containing the JSON above.
 
 ## Notes
 
-- The MusicBrainz API allows 1 request per second; `MusicbrainzService` enforces this in a single in-memory queue.
-- The provided `User-Agent` header (`SetlistApp/1.0 ( contact@example.com )`) is required by MusicBrainz. Replace the contact email before deploying publicly.
+- The iTunes Search API allows ~20 requests per minute per IP; `ITunesService` enforces a 350 ms minimum interval between requests.
 - Drive sync requires the user to be signed in. If not signed in, the app still works offline from `localStorage`.
 - All Times are stored in milliseconds. Display uses `M:SS` for songs (hours added when ≥ 1h) and `Hh Mm` for the setlist total.
 

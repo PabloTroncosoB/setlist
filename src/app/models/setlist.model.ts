@@ -4,7 +4,7 @@ export type Song = {
   title: string;
   artist?: string;
   durationMs?: number;
-  mbRecordingId?: string;
+  sourceId?: string;
 };
 
 export type Pause = {
@@ -23,5 +23,5 @@ export type Setlist = {
   driveFileId?: string;
 };
 
-export const NEW_SONG_TITLE = 'Nueva canción';
-export const NEW_PAUSE_TITLE = 'Interludio';
+export const NEW_SONG_TITLE = 'New song';
+export const NEW_PAUSE_TITLE = 'Interlude';

@@ -2,3 +2,73 @@
 <main class="container">
   <router-outlet></router-outlet>
 </main>
+
+<footer class="app-footer">
+  Made by Pablo Troncoso Barrera ·
+  <button type="button" class="footer-link" (click)="openDetails()">about</button>
+</footer>
+
+<dialog
+  #detailsDialog
+  class="details-dialog"
+  aria-labelledby="details-title"
+  (click)="onDialogClick($event)"
+>
+  <article class="details-content" (click)="$event.stopPropagation()">
+    <header class="details-header">
+      <h3 id="details-title">About SetlistApp</h3>
+      <button type="button" class="close-btn" (click)="closeDetails()" aria-label="Close">×</button>
+    </header>
+
+    <p>
+      SetlistApp is a single-page Angular app for managing musical setlists — songs and interludios,
+      drag-to-reorder, automatic duration lookup via the public
+      <a
+        href="https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >iTunes Search API</a
+      >, printable output, and Google Drive sync (pending). Everything stays in your browser via
+      <code>localStorage</code> by default.
+    </p>
+
+    <h4>How it works</h4>
+    <p>
+      Create a setlist, add songs and pauses, then click the <strong>Tiempo</strong> button next to
+      any song to fetch a duration from iTunes. Pick the version you want and the time gets pinned
+      to that row. Drag the row handle to reorder. Hit <strong>Print</strong> for a clean
+      printable layout.
+    </p>
+
+    <h4>Sharing</h4>
+    <p>
+      Click <strong>Compartir</strong> to copy a link. The whole setlist is encoded into the URL —
+      when the recipient opens it on a fresh browser, the app imports it into their local collection
+      (and renames it with a <code>(1)</code>, <code>(2)</code> suffix if the title collides with an
+      existing setlist).
+    </p>
+
+    <h4>Google Drive sync (pending)</h4>
+    <p>
+      Sign in with Google and your setlists are mirrored as JSON files in the app's hidden
+      <code>appDataFolder</code>. The app only ever sees files it created itself (scope
+      <code>drive.file</code>). Sign out and everything keeps working from local storage.
+    </p>
+
+    <h4>What's in here</h4>
+    <ul>
+      <li>Angular 22 (standalone components, signals, computed)</li>
+      <li>Angular Material + CDK drag-drop</li>
+      <li>iTunes Search API for duration lookups</li>
+      <li>Google Identity Services + Drive REST API</li>
+      <li>Static hosting (deployable to Surge.sh, Netlify, GitHub Pages, etc.)</li>
+    </ul>
+
+    <h4>Credits</h4>
+    <p>
+      Made by Pablo Troncoso Barrera. Track metadata comes from the iTunes Search API and belongs to
+      Apple Inc. and the respective rights holders. Google Drive is a third-party service — no
+      affiliation here.
+    </p>
+  </article>
+</dialog>

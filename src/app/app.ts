@@ -1,4 +1,4 @@
-import { Component, inject, OnInit } from '@angular/core';
+import { Component, ElementRef, inject, OnInit, viewChild } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { SignInButtonComponent } from './components/sign-in-button/sign-in-button.component';
@@ -17,6 +17,8 @@ export class App implements OnInit {
   private setlists = inject(SetlistService);
   private auth = inject(GoogleAuthService);
 
+  private readonly detailsDialog = viewChild<ElementRef<HTMLDialogElement>>('detailsDialog');
+
   constructor() {
     let lastError: string | null = null;
     effect(() => {
@@ -34,4 +36,18 @@ export class App implements OnInit {
   }
 
   ngOnInit(): void {}
+
+  protected openDetails(): void {
+    this.detailsDialog()?.nativeElement.showModal();
+  }
+
+  protected closeDetails(): void {
+    this.detailsDialog()?.nativeElement.close();
+  }
+
+  protected onDialogClick(event: MouseEvent): void {
+    if (event.target === this.detailsDialog()?.nativeElement) {
+      this.closeDetails();
+    }
+  }
 }

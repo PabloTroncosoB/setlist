@@ -12,6 +12,8 @@ import { StorageService } from './storage.service';
 import { DriveService } from './drive.service';
 import { GoogleAuthService } from './google-auth.service';
 
+export type SharedPayload = import('../utils/share').SharePayload;
+
 const SYNC_DEBOUNCE_MS = 800;
 
 @Injectable({ providedIn: 'root' })
@@ -56,7 +58,7 @@ export class SetlistService {
   create(title: string): Setlist {
     const list: Setlist = {
       id: uuid(),
-      title: title.trim() || 'Nuevo setlist',
+      title: title.trim() || 'New setlist',
       items: [],
       updatedAt: Date.now(),
     };
@@ -64,6 +66,48 @@ export class SetlistService {
     this.commit(next);
     this.scheduleDriveSync(list);
     return list;
+  }
+
+  importFromShare(payload: SharedPayload): Setlist {
+    const dedupedTitle = this.dedupeTitle(payload.title);
+    const items: SetlistItem[] = payload.items.map((it) => {
+      if (it.type === 'song') {
+        const song: Song = {
+          id: uuid(),
+          type: 'song',
+          title: it.title || NEW_SONG_TITLE,
+        };
+        if (it.artist !== undefined) song.artist = it.artist;
+        if (it.durationMs !== undefined) song.durationMs = it.durationMs;
+        return song;
+      }
+      const pause: Pause = {
+        id: uuid(),
+        type: 'pause',
+        title: it.title || NEW_PAUSE_TITLE,
+      };
+      return pause;
+    });
+    const list: Setlist = {
+      id: uuid(),
+      title: dedupedTitle,
+      items,
+      updatedAt: Date.now(),
+    };
+    const next = [...this._setlists(), list];
+    this.commit(next);
+    this.scheduleDriveSync(list);
+    return list;
+  }
+
+  private dedupeTitle(base: string): string {
+    const existing = new Set(this._setlists().map((s) => s.title.trim()));
+    if (!existing.has(base.trim())) return base.trim();
+    const m = base.match(/^(.*?)\s*\((\d+)\)\s*$/);
+    const root = m ? m[1].trim() : base.trim();
+    let n = 1;
+    while (existing.has(`${root} (${n})`)) n += 1;
+    return `${root} (${n})`;
   }
 
   rename(id: string, title: string): void {
@@ -115,10 +159,21 @@ export class SetlistService {
     return pause;
   }
 
-  updateItem(setlist: Setlist, itemId: string, patch: Partial<SetlistItem>): void {
-    const next = setlist.items.map((it) =>
-      it.id === itemId ? ({ ...it, ...patch } as SetlistItem) : it,
-    );
+  updateSong(setlist: Setlist, songId: string, patch: Partial<Song>): void {
+    const next = setlist.items.map((it) => {
+      if (it.id !== songId) return it;
+      if (it.type !== 'song') return it;
+      return { ...it, ...patch } as Song;
+    });
+    this.touch({ ...setlist, items: next });
+  }
+
+  updatePauseTitle(setlist: Setlist, pauseId: string, title: string): void {
+    const next = setlist.items.map((it) => {
+      if (it.id !== pauseId) return it;
+      if (it.type !== 'pause') return it;
+      return { ...it, title } as Pause;
+    });
     this.touch({ ...setlist, items: next });
   }
 
@@ -137,11 +192,12 @@ export class SetlistService {
     this.touch({ ...setlist, items });
   }
 
-  setSongDuration(setlist: Setlist, songId: string, ms: number, artist?: string, mbRecordingId?: string): void {
-    const patch: Partial<SetlistItem> = { durationMs: ms };
-    if (artist !== undefined) (patch as Partial<Song>).artist = artist;
-    if (mbRecordingId !== undefined) (patch as Partial<Song>).mbRecordingId = mbRecordingId;
-    this.updateItem(setlist, songId, patch);
+  setSongDuration(setlist: Setlist, songId: string, ms: number, artist?: string, sourceId?: string, title?: string): void {
+    const patch: Partial<Song> = { durationMs: ms };
+    if (artist !== undefined) patch.artist = artist;
+    if (sourceId !== undefined) patch.sourceId = sourceId;
+    if (title !== undefined) patch.title = title;
+    this.updateSong(setlist, songId, patch);
   }
 
   private appendItem(setlist: Setlist, item: SetlistItem): void {

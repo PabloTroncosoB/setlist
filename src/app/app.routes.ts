@@ -14,6 +14,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'share',
+    loadComponent: () =>
+      import('./pages/share-receiver/share-receiver.component').then(
+        (m) => m.ShareReceiverComponent,
+      ),
+  },
+  {
     path: '**',
     redirectTo: '',
   },

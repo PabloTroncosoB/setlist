@@ -8,7 +8,7 @@ import { MatListModule } from '@angular/material/list';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatDividerModule } from '@angular/material/divider';
-import { MusicbrainzService } from '../../services/musicbrainz.service';
+import { ITunesService } from '../../services/itunes.service';
 import { formatDuration, parseManualDuration } from '../../utils/duration';
 
 export type TimePickerData = { initialQuery?: string };
@@ -16,6 +16,15 @@ export type TimePickerResult =
   | { kind: 'recording'; id: string; title: string; artist?: string; durationMs: number }
   | { kind: 'manual'; durationMs: number }
   | undefined;
+
+type ResultRow = {
+  id: string;
+  title: string;
+  artistName?: string;
+  albumTitle?: string;
+  releaseYear?: number;
+  durationMs: number;
+};
 
 @Component({
   selector: 'app-time-picker-dialog',
@@ -31,11 +40,11 @@ export type TimePickerResult =
     MatDividerModule,
   ],
   template: `
-    <h2 mat-dialog-title>Asignar tiempo</h2>
+    <h2 mat-dialog-title>Set time</h2>
     <mat-dialog-content class="dialog-content">
       <div class="search-row">
         <mat-form-field appearance="outline" class="grow">
-          <mat-label>Título de la canción</mat-label>
+          <mat-label>Song title</mat-label>
           <input
             matInput
             [(ngModel)]="query"
@@ -44,14 +53,14 @@ export type TimePickerResult =
           />
         </mat-form-field>
         <button mat-flat-button color="primary" (click)="search()" [disabled]="loading() || !query.trim()">
-          Buscar
+          Search
         </button>
       </div>
 
       @if (loading()) {
         <div class="loading">
           <mat-spinner diameter="24"></mat-spinner>
-          <span>Buscando en MusicBrainz…</span>
+          <span>Searching iTunes…</span>
         </div>
       }
 
@@ -61,12 +70,12 @@ export type TimePickerResult =
 
       @if (results().length > 0) {
         <mat-divider></mat-divider>
-        <p class="hint">Selecciona una versión ({{ results().length }} {{ results().length === 1 ? 'resultado' : 'resultados' }}):</p>
+        <p class="hint">Pick a version ({{ results().length }} {{ results().length === 1 ? 'result' : 'results' }}):</p>
         <mat-action-list class="results-list">
           @for (r of results(); track r.id) {
             <button mat-list-item (click)="pickRecording(r)">
-              <span matListItemTitle>{{ r.title }}</span>
-              <span matListItemLine>{{ artistOf(r) }} · {{ format(r.length) }}</span>
+              <span matListItemTitle>{{ r.title }} <span class="muted">— {{ albumOf(r) }}</span></span>
+              <span matListItemLine>{{ artistOf(r) }} · {{ format(r.durationMs) }}{{ r.releaseYear ? ' · ' + r.releaseYear : '' }}</span>
             </button>
           }
         </mat-action-list>
@@ -74,20 +83,20 @@ export type TimePickerResult =
 
       <mat-divider></mat-divider>
 
-      <p class="hint">O introduce el tiempo manualmente (mm:ss o h:mm:ss):</p>
+      <p class="hint">Or enter the time manually (mm:ss or h:mm:ss):</p>
       <div class="manual-row">
         <mat-form-field appearance="outline" class="grow">
-          <mat-label>Tiempo manual</mat-label>
+          <mat-label>Manual time</mat-label>
           <input matInput [(ngModel)]="manual" placeholder="3:45" />
         </mat-form-field>
         <button mat-stroked-button (click)="pickManual()" [disabled]="!manual.trim()">
-          Usar
+          Use
         </button>
       </div>
     </mat-dialog-content>
 
     <mat-dialog-actions align="end">
-      <button mat-button (click)="cancel()">Cancelar</button>
+      <button mat-button (click)="cancel()">Cancel</button>
     </mat-dialog-actions>
   `,
   styles: [
@@ -98,6 +107,10 @@ export type TimePickerResult =
       .results-list {
         max-height: 50vh;
         overflow-y: auto;
+      }
+      .muted {
+        color: rgba(0, 0, 0, 0.55);
+        font-weight: 400;
       }
       .search-row,
       .manual-row {
@@ -135,14 +148,14 @@ export type TimePickerResult =
 export class TimePickerDialogComponent {
   data = inject<TimePickerData>(MAT_DIALOG_DATA);
   private ref = inject<MatDialogRef<TimePickerDialogComponent, TimePickerResult>>(MatDialogRef);
-  private mb = inject(MusicbrainzService);
+  private it = inject(ITunesService);
 
   query = this.data?.initialQuery ?? '';
   manual = '';
 
   loading = signal(false);
   errorMessage = signal<string | null>(null);
-  results = signal<Array<{ id: string; title: string; artistName?: string; length?: number }>>([]);
+  results = signal<ResultRow[]>([]);
 
   async search(): Promise<void> {
     const q = this.query.trim();
@@ -151,42 +164,34 @@ export class TimePickerDialogComponent {
     this.errorMessage.set(null);
     this.results.set([]);
     try {
-      const raw = await this.mb.search(q);
-      const items = raw
-        .filter((r) => r.length && r.length > 0)
-        .map((r) => ({
-          id: r.id,
-          title: r.title,
-          artistName: this.artistNameFromCredit(r['artist-credit']),
-          length: r.length,
-        }));
+      const items = await this.it.search(q, 30);
       this.results.set(items);
       if (items.length === 0) {
-        this.errorMessage.set('Sin resultados con duración. Prueba con otro título o usa tiempo manual.');
+        this.errorMessage.set('No results. Try another title or enter the time manually.');
       }
     } catch (err: any) {
-      this.errorMessage.set(err?.message ?? 'Error al consultar MusicBrainz');
+      this.errorMessage.set(err?.message ?? 'Error querying iTunes');
       this.results.set([]);
     } finally {
       this.loading.set(false);
     }
   }
 
-  pickRecording(r: { id: string; title: string; artistName?: string; length?: number }): void {
-    if (!r.length) return;
+  pickRecording(r: ResultRow): void {
+    if (!r.durationMs) return;
     this.ref.close({
       kind: 'recording',
       id: r.id,
       title: r.title,
       artist: r.artistName,
-      durationMs: r.length,
+      durationMs: r.durationMs,
     });
   }
 
   pickManual(): void {
     const ms = parseManualDuration(this.manual);
     if (ms == null) {
-      this.errorMessage.set('Formato inválido. Usa mm:ss o h:mm:ss.');
+      this.errorMessage.set('Invalid format. Use mm:ss or h:mm:ss.');
       return;
     }
     this.ref.close({ kind: 'manual', durationMs: ms });
@@ -197,16 +202,6 @@ export class TimePickerDialogComponent {
   }
 
   format = formatDuration;
-  artistOf = (r: { artistName?: string }) => r.artistName ?? '—';
-
-  private artistNameFromCredit(credit: any): string | undefined {
-    if (!Array.isArray(credit) || credit.length === 0) return undefined;
-    return credit
-      .map((c: any, i: number) => {
-        const join = i < credit.length - 1 ? c.joinphrase ?? '' : '';
-        return `${c.name ?? ''}${join}`;
-      })
-      .join('')
-      .trim();
-  }
+  artistOf = (r: ResultRow) => r.artistName ?? '—';
+  albumOf = (r: ResultRow) => r.albumTitle ?? '—';
 }

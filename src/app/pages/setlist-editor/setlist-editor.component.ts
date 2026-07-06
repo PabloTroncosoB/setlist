@@ -1,4 +1,4 @@
-import { CdkDragDrop, CdkDragHandle, CdkDropList } from '@angular/cdk/drag-drop';
+import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDropList } from '@angular/cdk/drag-drop';
 import { CommonModule } from '@angular/common';
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -13,11 +13,13 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Setlist, SetlistItem } from '../../models/setlist.model';
 import { GoogleAuthService } from '../../services/google-auth.service';
 import { SetlistService } from '../../services/setlist.service';
+import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
 import {
   TimePickerDialogComponent,
   TimePickerResult,
 } from '../../components/time-picker-dialog/time-picker-dialog.component';
 import { formatDuration, formatTotal } from '../../utils/duration';
+import { encodeSharePayload } from '../../utils/share';
 
 @Component({
   selector: 'app-setlist-editor',
@@ -26,6 +28,7 @@ import { formatDuration, formatTotal } from '../../utils/duration';
     FormsModule,
     RouterLink,
     CdkDropList,
+    CdkDrag,
     CdkDragHandle,
     MatButtonModule,
     MatDialogModule,
@@ -38,110 +41,194 @@ import { formatDuration, formatTotal } from '../../utils/duration';
   template: `
     @if (setlist(); as list) {
       <div class="toolbar">
-        <a mat-icon-button routerLink="/" aria-label="Volver">
+        <a mat-icon-button routerLink="/" aria-label="Back">
           <mat-icon>arrow_back</mat-icon>
         </a>
-        <mat-form-field appearance="outline" class="title-field">
-          <input matInput [ngModel]="list.title" (ngModelChange)="onRename(list, $event)" />
-        </mat-form-field>
-        <button mat-stroked-button (click)="addSong(list)">
-          <mat-icon>add</mat-icon> Canción
+        <button
+          mat-icon-button
+          (click)="toggleDragMode()"
+          [class.active]="dragEnabled()"
+          [matTooltip]="dragEnabled() ? 'Drag & drop is on — click to lock' : 'Drag & drop is locked — click to unlock'"
+          [attr.aria-label]="dragEnabled() ? 'Disable drag and drop' : 'Enable drag and drop'"
+          [attr.aria-pressed]="dragEnabled()"
+        >
+          <mat-icon>{{ dragEnabled() ? 'lock_open' : 'lock' }}</mat-icon>
         </button>
-        <button mat-stroked-button (click)="addPause(list)">
-          <mat-icon>pause</mat-icon> Pausa
+        @if (!dragEnabled()) {
+          <span class="title-static">{{ list.title }}</span>
+        } @else if (editingTitle()) {
+          <input
+            #titleInput
+            class="title-edit"
+            [value]="list.title"
+            (keydown.enter)="commitTitle(list, titleInput.value); stopEditTitle()"
+            (keydown.escape)="stopEditTitle()"
+            (blur)="commitTitle(list, titleInput.value); stopEditTitle()"
+          />
+        } @else {
+          <button
+            type="button"
+            class="title-display"
+            (click)="startEditTitle()"
+            matTooltip="Click to rename"
+            aria-label="Rename setlist"
+          >
+            {{ list.title }}
+            <mat-icon class="edit-icon">edit</mat-icon>
+          </button>
+        }
+        <button mat-stroked-button (click)="share(list)" matTooltip="Copy share link">
+          <mat-icon>share</mat-icon> Share
         </button>
         <button mat-flat-button color="primary" (click)="print(list)">
-          <mat-icon>print</mat-icon> Imprimir
+          <mat-icon>print</mat-icon> Print
         </button>
       </div>
 
       <div
         cdkDropList
+        [cdkDropListDisabled]="!dragEnabled()"
         class="items"
         (cdkDropListDropped)="onDrop($event, list)"
       >
         @for (item of list.items; track item.id; let i = $index) {
-          <div class="row" [class.pause]="item.type === 'pause'" cdkDrag cdkDragHandle>
-            <div class="row-main">
+          <div class="row" [class.pause]="item.type === 'pause'" [class.editing]="editingItemId() === item.id" [class.drag-disabled]="!dragEnabled()" cdkDrag>
+            @if (dragEnabled()) {
               <button
-                mat-icon-button
+                cdkDragHandle
+                type="button"
                 class="handle"
-                matTooltip="Arrastrar para reordenar"
-                aria-label="Mover"
+                matTooltip="Drag to reorder"
+                aria-label="Move"
               >
                 <mat-icon>drag_indicator</mat-icon>
               </button>
+            }
 
-              @if (item.type === 'song') {
-                <div class="content">
-                  <mat-form-field appearance="outline" class="title-input">
+            <div class="row-main">
+              @if (editingItemId() === item.id) {
+                <div class="edit-body">
+                  <mat-form-field appearance="outline" class="title-input edit-input">
                     <input
+                      #editInput
                       matInput
                       [ngModel]="item.title"
                       (ngModelChange)="onUpdateTitle(list, item, $event)"
-                      placeholder="Título de la canción"
+                      (keydown.enter)="finishEdit()"
+                      (keydown.escape)="cancelEdit()"
+                      placeholder="Song title"
                     />
                   </mat-form-field>
-                  @if (item.artist) {
-                    <span class="muted">{{ item.artist }}</span>
-                  }
-                </div>
-                <div class="time-slot">
-                  @if (item.durationMs != null) {
-                    <span class="time">{{ format(item.durationMs) }}</span>
-                  }
-                  <button
-                    mat-stroked-button
-                    (click)="pickTime(list, item)"
-                    [matTooltip]="'Buscar en MusicBrainz'"
-                  >
-                    <mat-icon>schedule</mat-icon>
-                    Tiempo
-                  </button>
+
+                  <div class="edit-actions">
+                    @if (item.type === 'song') {
+                      <div class="time-slot">
+                        @if (item.durationMs != null) {
+                          <span class="time">{{ format(item.durationMs) }}</span>
+                        }
+                        <button
+                          mat-stroked-button
+                          class="time-btn"
+                          (click)="pickTime(list, item); finishEdit()"
+                          matTooltip="Search iTunes"
+                        >
+                          <mat-icon>schedule</mat-icon>
+                          <span class="time-btn-label">Time</span>
+                        </button>
+                      </div>
+                    } @else {
+                      <span class="pause-badge">INTERLUDE</span>
+                    }
+
+                    <button
+                      mat-icon-button
+                      color="warn"
+                      class="action-btn"
+                      (click)="remove(list, item); cancelEdit()"
+                      aria-label="Delete"
+                      matTooltip="Delete"
+                    >
+                      <mat-icon>delete</mat-icon>
+                    </button>
+
+                    <button
+                      mat-flat-button
+                      color="primary"
+                      class="done-btn"
+                      (click)="finishEdit()"
+                      aria-label="Done editing"
+                    >
+                      <mat-icon>check</mat-icon>
+                      Done
+                    </button>
+                  </div>
                 </div>
               } @else {
                 <div class="content">
-                  <mat-form-field appearance="outline" class="title-input">
-                    <input
-                      matInput
-                      [ngModel]="item.title"
-                      (ngModelChange)="onUpdateTitle(list, item, $event)"
-                      placeholder="Interludio"
-                    />
-                  </mat-form-field>
+                  <div class="title-text">{{ item.title || 'Untitled' }}</div>
+                  @if (item.type === 'song' && (item.artist || item.durationMs != null)) {
+                    <div class="meta-row">
+                      <div class="meta-left">
+                        @if (item.artist) {
+                          <span class="artist">{{ item.artist }}</span>
+                        }
+                      </div>
+                      @if (item.durationMs != null) {
+                        <span class="time">{{ format(item.durationMs) }}</span>
+                      }
+                    </div>
+                  }
                 </div>
-                <span class="pause-badge">INTERLUDIO</span>
-              }
 
-              <button mat-icon-button color="warn" (click)="remove(list, item)" aria-label="Quitar">
-                <mat-icon>close</mat-icon>
-              </button>
+                @if (dragEnabled()) {
+                  <button
+                    mat-icon-button
+                    class="edit-btn"
+                    (click)="startEdit(item)"
+                    aria-label="Edit"
+                    matTooltip="Edit"
+                  >
+                    <mat-icon>edit</mat-icon>
+                  </button>
+                }
+              }
             </div>
           </div>
         }
 
         @if (list.items.length === 0) {
           <div class="empty-list">
-            <p>Lista vacía. Agrega una canción o una pausa para empezar.</p>
+            <p>Empty list. Add a song or a pause to start.</p>
           </div>
         }
       </div>
 
+      @if (dragEnabled() && list.items.length > 0) {
+        <div class="list-footer">
+          <button mat-stroked-button (click)="addSong(list)" matTooltip="Add song">
+            <mat-icon>add</mat-icon> Song
+          </button>
+          <button mat-stroked-button (click)="addPause(list)" matTooltip="Add pause">
+            <mat-icon>add</mat-icon> Pause
+          </button>
+        </div>
+      }
+
       <div class="footer">
         @if (totalMs(list) > 0) {
-          <span>Tiempo total: <strong>{{ formatTotal(totalMs(list)) }}</strong></span>
+          <span>Total time: <strong>{{ formatTotal(totalMs(list)) }}</strong></span>
         } @else {
-          <span class="muted">Total: — (sin tiempos asignados)</span>
+          <span class="muted">Total: — (no times assigned)</span>
         }
         @if (auth.user()) {
-          <span class="muted small">Sincronizado con Google Drive</span>
+          <span class="muted small">Synced with Google Drive</span>
         } @else {
-          <span class="muted small">Modo local — conéctate para guardar en Drive</span>
+          <span class="muted small">Local mode — sign in to save to Drive</span>
         }
       </div>
     } @else {
-      <p class="muted">Setlist no encontrado.</p>
-      <a mat-flat-button color="primary" routerLink="/">Volver al inicio</a>
+      <p class="muted">Setlist not found.</p>
+      <a mat-flat-button color="primary" routerLink="/">Back to start</a>
     }
   `,
   styles: [
@@ -153,9 +240,60 @@ import { formatDuration, formatTotal } from '../../utils/duration';
         margin-bottom: 16px;
         flex-wrap: wrap;
       }
-      .title-field {
+      .title-display,
+      .title-edit,
+      .title-static {
         flex: 1;
-        min-width: 220px;
+        min-width: 200px;
+        box-sizing: border-box;
+        height: 40px;
+        padding: 0 12px;
+        margin: 0;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        color: rgba(0, 0, 0, 0.87);
+        font-family: Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 1.1rem;
+        font-weight: 500;
+        line-height: 1;
+        text-align: left;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: text;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+      .title-static {
+        cursor: default;
+        opacity: 0.95;
+      }
+      .title-display:hover {
+        background: rgba(0, 0, 0, 0.04);
+        border-color: rgba(0, 0, 0, 0.12);
+      }
+      .title-display:focus-visible {
+        outline: 2px solid #1976d2;
+        outline-offset: 2px;
+      }
+      .title-display .edit-icon {
+        font-size: 18px;
+        height: 18px;
+        width: 18px;
+        opacity: 0.4;
+        flex-shrink: 0;
+      }
+      .title-edit {
+        cursor: text;
+        outline: none;
+        border-color: rgba(0, 0, 0, 0.32);
+        background: #fff;
+      }
+      .title-edit:focus {
+        border-color: #1976d2;
       }
       .items {
         display: flex;
@@ -163,20 +301,18 @@ import { formatDuration, formatTotal } from '../../utils/duration';
         gap: 8px;
       }
       .row {
+        display: flex;
+        align-items: stretch;
+        gap: 4px;
         background: #fff;
         border-radius: 8px;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-        padding: 8px 8px 8px 0;
-        cursor: grab;
-        touch-action: none;
+        padding: 8px;
         user-select: none;
         transition: box-shadow 120ms ease, transform 120ms ease;
       }
       .row:hover {
         box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-      }
-      .row.cdk-drag-dragging {
-        cursor: grabbing;
       }
       .row.pause {
         background: #fafafa;
@@ -185,18 +321,155 @@ import { formatDuration, formatTotal } from '../../utils/duration';
         display: flex;
         align-items: center;
         gap: 8px;
+        min-height: 56px;
+        flex: 1;
+        min-width: 0;
       }
       .handle {
+        flex-shrink: 0;
+        align-self: stretch;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        min-height: 56px;
+        padding: 0;
+        margin: 0;
+        background: transparent;
+        border: none;
         cursor: grab;
         touch-action: none;
+        color: rgba(0, 0, 0, 0.45);
+        border-radius: 4px;
+      }
+      .handle:active {
+        cursor: grabbing;
+      }
+      .handle .mat-icon {
+        font-size: 20px;
+        height: 20px;
+        width: 20px;
+      }
+      .row.drag-disabled {
+        cursor: default;
+      }
+      .toolbar button.active {
+        background: rgba(25, 118, 210, 0.12);
+        color: #1976d2;
       }
       .content {
         flex: 1;
+        min-width: 0;
         display: flex;
         flex-direction: column;
+        justify-content: center;
+        align-self: stretch;
+        padding: 8px 12px;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .content:hover {
+        background: rgba(0, 0, 0, 0.02);
+      }
+      .title-text {
+        font-size: 1rem;
+        font-weight: 500;
+        line-height: 1.4;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+      .meta-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.8rem;
+        color: rgba(0, 0, 0, 0.55);
+        line-height: 1.3;
+        margin-top: 2px;
+        min-width: 0;
+      }
+      .meta-row .meta-left {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .meta-row .artist {
+        font-style: italic;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .meta-row .time {
+        font-variant-numeric: tabular-nums;
+        font-weight: 500;
+        flex-shrink: 0;
+        margin-left: auto;
+      }
+      .edit-btn {
+        flex-shrink: 0;
+        color: rgba(0, 0, 0, 0.55);
+      }
+      .edit-input {
+        width: 100%;
+      }
+      .edit-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 4px 0;
+      }
+      .edit-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .edit-actions .time-slot {
+        flex: 1;
+        min-width: 0;
+      }
+      .edit-actions .time-btn {
+        flex-shrink: 0;
+      }
+      .edit-actions .action-btn {
+        flex-shrink: 0;
+      }
+      .edit-actions .done-btn {
+        flex-shrink: 0;
+        margin-left: auto;
+      }
+      .edit-actions .done-btn .mat-icon {
+        margin-right: 4px;
+        font-size: 18px;
+        height: 18px;
+        width: 18px;
+        vertical-align: middle;
+      }
+      .row.editing {
+        padding: 16px;
+        background: #f5f5f5;
+        align-items: flex-start;
+      }
+      .row.editing .handle {
+        align-self: flex-start;
+        min-height: 40px;
+        height: auto;
       }
       .title-input {
         width: 100%;
+      }
+      .title-input ::ng-deep .mat-mdc-form-field-subscript-wrapper {
+        display: none;
+      }
+      .title-input ::ng-deep .mat-mdc-text-field-wrapper {
+        padding: 0 12px;
       }
       .muted {
         color: rgba(0, 0, 0, 0.55);
@@ -206,11 +479,24 @@ import { formatDuration, formatTotal } from '../../utils/duration';
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-right: 8px;
+        flex-shrink: 0;
       }
       .time {
         font-variant-numeric: tabular-nums;
         font-weight: 500;
+      }
+      .time-btn {
+        flex-shrink: 0;
+      }
+      .time-btn .mat-icon {
+        margin-right: 4px;
+        font-size: 18px;
+        height: 18px;
+        width: 18px;
+        vertical-align: middle;
+      }
+      .time-btn-label {
+        vertical-align: middle;
       }
       .pause-badge {
         background: #eceff1;
@@ -221,10 +507,42 @@ import { formatDuration, formatTotal } from '../../utils/duration';
         border-radius: 4px;
         margin-right: 8px;
       }
+      @media (max-width: 600px) {
+        .row {
+          flex-wrap: wrap;
+        }
+        .handle {
+          width: 40px;
+          min-height: 40px;
+        }
+        .row-main {
+          flex: 1 1 calc(100% - 44px);
+          min-width: 0;
+        }
+        .time-btn-label {
+          display: none;
+        }
+        .time-btn .mat-icon {
+          margin-right: 0;
+        }
+      }
       .empty-list {
         text-align: center;
         padding: 32px;
         color: rgba(0, 0, 0, 0.55);
+      }
+      .list-footer {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        margin-top: 16px;
+        padding: 12px;
+        background: #fff;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        position: sticky;
+        bottom: 12px;
+        z-index: 5;
       }
       .footer {
         display: flex;
@@ -256,6 +574,59 @@ export class SetlistEditorComponent implements OnInit {
     return this.setlists.setlists().find((s) => s.id === id);
   });
 
+  editingTitle = signal(false);
+  dragEnabled = signal(false);
+
+  toggleDragMode(): void {
+    this.dragEnabled.update((v) => !v);
+    if (!this.dragEnabled()) {
+      this.editingItemId.set(null);
+    }
+  }
+  editingItemId = signal<string | null>(null);
+
+  startEditTitle(): void {
+    this.editingTitle.set(true);
+    queueMicrotask(() => {
+      const el = document.querySelector<HTMLInputElement>('.title-edit');
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    });
+  }
+
+  startEdit(item: SetlistItem): void {
+    this.editingItemId.set(item.id);
+    queueMicrotask(() => {
+      const el = document.querySelector<HTMLInputElement>('.edit-input input');
+      if (el) {
+        el.focus();
+        const v = el.value;
+        el.setSelectionRange(v.length, v.length);
+      }
+    });
+  }
+
+  finishEdit(): void {
+    this.editingItemId.set(null);
+  }
+
+  cancelEdit(): void {
+    this.editingItemId.set(null);
+  }
+
+  stopEditTitle(): void {
+    this.editingTitle.set(false);
+  }
+
+  commitTitle(list: Setlist, value: string): void {
+    const next = (value ?? '').trim();
+    if (next && next !== list.title) {
+      this.setlists.rename(list.id, next);
+    }
+  }
+
   ngOnInit(): void {
     this.route.paramMap.subscribe((params) => {
       const id = params.get('id');
@@ -271,16 +642,30 @@ export class SetlistEditorComponent implements OnInit {
     this.setlists.addPause(list);
   }
 
-  remove(list: Setlist, item: SetlistItem): void {
+  async remove(list: Setlist, item: SetlistItem): Promise<void> {
+    const isPause = item.type === 'pause';
+    const title = (item as { title?: string }).title?.trim() || (isPause ? 'esta pausa' : 'esta canción');
+    const ref = this.dialog.open<ConfirmDialogComponent, any, boolean>(ConfirmDialogComponent, {
+      data: {
+        title: isPause ? 'Delete pause' : 'Delete song',
+        message: `Delete "${title}" from the setlist?`,
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+      },
+      width: '420px',
+    });
+    const ok = await ref.afterClosed().toPromise();
+    if (!ok) return;
     this.setlists.removeItem(list, item.id);
-  }
-
-  onRename(list: Setlist, title: string): void {
-    this.setlists.rename(list.id, title);
+    this.snack.open(isPause ? 'Pause deleted' : 'Song deleted', 'OK', { duration: 1500 });
   }
 
   onUpdateTitle(list: Setlist, item: SetlistItem, title: string): void {
-    this.setlists.updateItem(list, item.id, { title } as any);
+    if (item.type === 'song') {
+      this.setlists.updateSong(list, item.id, { title });
+    } else if (item.type === 'pause') {
+      this.setlists.updatePauseTitle(list, item.id, title);
+    }
   }
 
   onDrop(event: CdkDragDrop<SetlistItem[]>, list: Setlist): void {
@@ -302,16 +687,14 @@ export class SetlistEditorComponent implements OnInit {
         result.durationMs,
         result.artist,
         result.id,
+        result.title,
       );
-      if (result.title) {
-        this.setlists.updateItem(list, item.id, { title: result.title });
-      }
-      this.snack.open(`Tiempo asignado: ${formatDuration(result.durationMs)}`, 'OK', {
+      this.snack.open(`Time set: ${formatDuration(result.durationMs)}`, 'OK', {
         duration: 1800,
       });
     } else if (result.kind === 'manual') {
       this.setlists.setSongDuration(list, item.id, result.durationMs);
-      this.snack.open(`Tiempo manual: ${formatDuration(result.durationMs)}`, 'OK', {
+      this.snack.open(`Manual time: ${formatDuration(result.durationMs)}`, 'OK', {
         duration: 1800,
       });
     }
@@ -321,7 +704,7 @@ export class SetlistEditorComponent implements OnInit {
     const html = this.buildPrintHtml(list);
     const win = window.open('', '_blank', 'width=720,height=900');
     if (!win) {
-      this.snack.open('Permite pop-ups para imprimir', 'OK', { duration: 2500 });
+      this.snack.open('Allow pop-ups to print', 'OK', { duration: 2500 });
       return;
     }
     win.document.open();
@@ -334,6 +717,21 @@ export class SetlistEditorComponent implements OnInit {
       } catch {
       }
     }, 250);
+  }
+
+  async share(list: Setlist): Promise<void> {
+    if (list.items.length === 0) {
+      this.snack.open('Add at least one song or pause to share.', 'OK', { duration: 2200 });
+      return;
+    }
+    const encoded = encodeSharePayload(list);
+    const url = `${window.location.origin}/share?d=${encoded}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      this.snack.open('Link copied to clipboard', 'OK', { duration: 1800 });
+    } catch {
+      window.prompt('Copy this link to share:', url);
+    }
   }
 
   format = formatDuration;
@@ -349,7 +747,7 @@ export class SetlistEditorComponent implements OnInit {
     const rows = list.items
       .map((it) => {
         if (it.type === 'pause') {
-          return `<li class="pause-li"><span>${escape(it.title || 'Interludio')}</span></li>`;
+          return `<li class="pause-li"><span>${escape(it.title || 'Interlude')}</span></li>`;
         }
         const time =
           it.durationMs != null
@@ -392,7 +790,7 @@ export class SetlistEditorComponent implements OnInit {
   <h1>${escape(list.title)}</h1>
   <hr/>
   <ol class="setlist">${rows}</ol>
-  <div class="total">Tiempo total: <strong>${escape(total)}</strong></div>
+  <div class="total">Total time: <strong>${escape(total)}</strong></div>
 </body></html>`;
   }
 }
