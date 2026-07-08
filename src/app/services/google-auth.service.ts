@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { environment } from '../../environments/environment';
 import { gapi, googleNs, loadGapi, loadGis } from '../utils/google-loaders';
 
-const SCOPES = 'https://www.googleapis.com/auth/drive.file';
+const SCOPES = 'https://www.googleapis.com/auth/drive.appfolder';
 
 type SessionUser = { email: string; name?: string };
 
@@ -13,12 +13,14 @@ export class GoogleAuthService {
   readonly initialized = signal<boolean>(false);
 
   private tokenClient: any = null;
+  private clientId = '';
   private accessToken: string | null = null;
   private tokenExpiresAt = 0;
 
   async init(clientId: string): Promise<void> {
     if (this.initialized()) return;
     this.initializing.set(true);
+    this.clientId = clientId || environment.googleClientId;
     try {
       await Promise.all([loadGapi(), loadGis()]);
       await new Promise<void>((resolve) => {
@@ -28,10 +30,11 @@ export class GoogleAuthService {
         });
       });
       this.tokenClient = googleNs().accounts.oauth2.initTokenClient({
-        client_id: clientId || environment.googleClientId,
+        client_id: this.clientId,
         scope: SCOPES,
         callback: () => undefined,
         error_callback: () => undefined,
+        use_fedcm_for_prompt: false,
       });
       this.initialized.set(true);
     } finally {

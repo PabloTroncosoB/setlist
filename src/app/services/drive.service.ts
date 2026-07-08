@@ -15,6 +15,12 @@ type DriveFile = {
 export class DriveService {
   constructor(private auth: GoogleAuthService) {}
 
+  private handleAuthError(res: Response): void {
+    if (res.status === 401) {
+      this.auth.signOut();
+    }
+  }
+
   async listAppFiles(): Promise<DriveFile[]> {
     const token = await this.auth.ensureAccessToken();
     const query = [
@@ -29,6 +35,7 @@ export class DriveService {
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
     });
+    this.handleAuthError(res);
     if (!res.ok) throw new Error(`Drive list error: ${res.status}`);
     const data = await res.json();
     return data.files ?? [];
@@ -41,6 +48,7 @@ export class DriveService {
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
     });
+    this.handleAuthError(res);
     if (!res.ok) throw new Error(`Drive read error: ${res.status}`);
     return (await res.json()) as T;
   }
@@ -48,19 +56,69 @@ export class DriveService {
   async upsert(setlist: Setlist): Promise<Setlist> {
     const token = await this.auth.ensureAccessToken();
     const body = JSON.stringify(setlist);
-    if (setlist.driveFileId) {
-      const url = new URL(`https://www.googleapis.com/drive/v3/files/${setlist.driveFileId}`);
-      url.searchParams.set('uploadType', 'multipart');
-      const boundary = `----sl-${Date.now()}`;
-      const payload = buildMultipart(boundary, setlist.id, body);
-      const res = await fetch(url.toString(), {
-        method: 'PATCH',
+    const send = async (
+      url: string,
+      method: 'POST' | 'PATCH',
+      meta: Record<string, unknown>,
+    ): Promise<Response> => {
+      const boundary = `setlist_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const encoder = new TextEncoder();
+      const metaBytes = encoder.encode(JSON.stringify(meta));
+      const bodyBytes = encoder.encode(body);
+      const nl = encoder.encode('\r\n');
+      const dashBoundary = encoder.encode(`--${boundary}`);
+      const close = encoder.encode(`--${boundary}--`);
+      const ctMeta = encoder.encode('Content-Type: application/json; charset=UTF-8\r\n\r\n');
+      const ctBody = encoder.encode('Content-Type: application/json\r\n\r\n');
+      const sep = encoder.encode('\r\n');
+      const total =
+        dashBoundary.length +
+        nl.length +
+        ctMeta.length +
+        metaBytes.length +
+        sep.length +
+        dashBoundary.length +
+        nl.length +
+        ctBody.length +
+        bodyBytes.length +
+        sep.length +
+        close.length +
+        nl.length;
+      const payload = new Uint8Array(total);
+      let o = 0;
+      const put = (b: Uint8Array) => {
+        payload.set(b, o);
+        o += b.length;
+      };
+      put(dashBoundary);
+      put(nl);
+      put(ctMeta);
+      put(metaBytes);
+      put(sep);
+      put(dashBoundary);
+      put(nl);
+      put(ctBody);
+      put(bodyBytes);
+      put(sep);
+      put(close);
+      put(nl);
+      return await fetch(url, {
+        method,
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': `multipart/related; boundary=${boundary}`,
         },
         body: payload,
       });
+    };
+    if (setlist.driveFileId) {
+      const url = `https://www.googleapis.com/upload/drive/v3/files/${setlist.driveFileId}?uploadType=multipart`;
+      const res = await send(url, 'PATCH', {
+        name: `${setlist.id}.json`,
+        mimeType: FILE_MIME,
+        appProperties: { app: 'setlist-app' },
+      });
+      this.handleAuthError(res);
       if (res.ok) return setlist;
       if (res.status !== 404) {
         const txt = await res.text();
@@ -68,19 +126,15 @@ export class DriveService {
       }
       setlist = { ...setlist, driveFileId: undefined };
     }
-    const url = new URL('https://www.googleapis.com/drive/v3/files');
-    url.searchParams.set('uploadType', 'multipart');
-    const boundary = `----sl-${Date.now()}`;
-    const payload = buildMultipart(boundary, setlist.id, body);
-    const res = await fetch(url.toString(), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: payload,
+    const url = `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
+    const res = await send(url, 'POST', {
+      name: `${setlist.id}.json`,
+      mimeType: FILE_MIME,
+      appProperties: { app: 'setlist-app' },
+      parents: ['appDataFolder'],
     });
     if (!res.ok) {
+      this.handleAuthError(res);
       const txt = await res.text();
       throw new Error(`Drive create error: ${res.status} ${txt}`);
     }
@@ -103,25 +157,4 @@ export class DriveService {
     } catch {
     }
   }
-}
-
-function buildMultipart(boundary: string, id: string, body: string): string {
-  const metadata = JSON.stringify({
-    name: `${id}.json`,
-    mimeType: FILE_MIME,
-    appProperties: { app: 'setlist-app' },
-    parents: ['appDataFolder'],
-  });
-  return [
-    `--${boundary}`,
-    'Content-Type: application/json; charset=UTF-8',
-    '',
-    metadata,
-    `--${boundary}`,
-    'Content-Type: application/json',
-    '',
-    body,
-    `--${boundary}--`,
-    '',
-  ].join('\r\n');
 }

@@ -77,7 +77,7 @@ npm install
 9. Repeat for `environment.prod.ts` if you build with `--configuration=production`. (Or replace at build time.)
 10. On first sign-in Google will warn the app is in "Testing" — that's fine, you can add your account as a test user.
 
-> The OAuth scope used is `https://www.googleapis.com/auth/drive.file`, which only gives the app access to files it itself creates. Files are stored in the hidden `appDataFolder` with metadata flag `appProperties: { app: "setlist-app" }`.
+> The OAuth scope used is `https://www.googleapis.com/auth/drive.appfolder`, which gives the app access to its own `appDataFolder`. Files are stored there with metadata flag `appProperties: { app: "setlist-app" }`.
 
 ### Run
 

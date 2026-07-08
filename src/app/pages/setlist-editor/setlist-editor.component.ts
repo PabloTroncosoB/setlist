@@ -1,6 +1,6 @@
 import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDropList } from '@angular/cdk/drag-drop';
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, effect, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -203,16 +203,14 @@ import { encodeSharePayload } from '../../utils/share';
         }
       </div>
 
-      @if (dragEnabled() && list.items.length > 0) {
-        <div class="list-footer">
-          <button mat-stroked-button (click)="addSong(list)" matTooltip="Add song">
-            <mat-icon>add</mat-icon> Song
-          </button>
-          <button mat-stroked-button (click)="addPause(list)" matTooltip="Add pause">
-            <mat-icon>add</mat-icon> Pause
-          </button>
-        </div>
-      }
+      <div class="list-footer">
+        <button mat-stroked-button (click)="addSong(list)" matTooltip="Add song">
+          <mat-icon>add</mat-icon> Song
+        </button>
+        <button mat-stroked-button (click)="addPause(list)" matTooltip="Add pause">
+          <mat-icon>add</mat-icon> Pause
+        </button>
+      </div>
 
       <div class="footer">
         @if (totalMs(list) > 0) {
@@ -576,6 +574,16 @@ export class SetlistEditorComponent implements OnInit {
 
   editingTitle = signal(false);
   dragEnabled = signal(false);
+  private dragInitializedFor: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const list = this.setlist();
+      if (!list || list.id === this.dragInitializedFor) return;
+      this.dragInitializedFor = list.id;
+      this.dragEnabled.set(list.items.length > 0 && list.items.length <= 3);
+    });
+  }
 
   toggleDragMode(): void {
     this.dragEnabled.update((v) => !v);
@@ -636,10 +644,12 @@ export class SetlistEditorComponent implements OnInit {
 
   addSong(list: Setlist): void {
     this.setlists.addSong(list);
+    this.dragEnabled.set(true);
   }
 
   addPause(list: Setlist): void {
     this.setlists.addPause(list);
+    this.dragEnabled.set(true);
   }
 
   async remove(list: Setlist, item: SetlistItem): Promise<void> {

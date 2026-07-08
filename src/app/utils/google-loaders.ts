@@ -17,13 +17,35 @@ export function loadGapi(): Promise<void> {
       resolve();
     };
     const existing = document.querySelector<HTMLScriptElement>('script[data-gapi-loader]');
-    if (existing) return;
+    if (existing) {
+      const tick = () => {
+        if (w.gapi?.load) {
+          gapiLoaded = true;
+          resolve();
+        } else {
+          setTimeout(tick, 50);
+        }
+      };
+      tick();
+      return;
+    }
     const script = document.createElement('script');
     script.src = 'https://apis.google.com/js/api.js';
     script.async = true;
     script.defer = true;
     script.dataset['gapiLoader'] = 'true';
     script.onerror = () => reject(new Error('Failed to load gapi'));
+    script.onload = () => {
+      const tick = () => {
+        if (w.gapi?.load) {
+          gapiLoaded = true;
+          resolve();
+        } else {
+          setTimeout(tick, 50);
+        }
+      };
+      tick();
+    };
     document.head.appendChild(script);
   });
 }
@@ -39,13 +61,35 @@ export function loadGis(): Promise<void> {
       resolve();
     };
     const existing = document.querySelector<HTMLScriptElement>('script[data-gis-loader]');
-    if (existing) return;
+    if (existing) {
+      const tick = () => {
+        if (w.google?.accounts?.oauth2) {
+          gisLoaded = true;
+          resolve();
+        } else {
+          setTimeout(tick, 50);
+        }
+      };
+      tick();
+      return;
+    }
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
     script.dataset['gisLoader'] = 'true';
     script.onerror = () => reject(new Error('Failed to load gsi'));
+    script.onload = () => {
+      const tick = () => {
+        if (w.google?.accounts?.oauth2) {
+          gisLoaded = true;
+          resolve();
+        } else {
+          setTimeout(tick, 50);
+        }
+      };
+      tick();
+    };
     document.head.appendChild(script);
   });
 }
