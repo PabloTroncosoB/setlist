@@ -18,7 +18,7 @@ import {
   TimePickerDialogComponent,
   TimePickerResult,
 } from '../../components/time-picker-dialog/time-picker-dialog.component';
-import { formatDuration, formatTotal } from '../../utils/duration';
+import { formatDuration, formatEstimated, formatTotal, parseManualDuration } from '../../utils/duration';
 import { encodeSharePayload } from '../../utils/share';
 
 @Component({
@@ -137,7 +137,21 @@ import { encodeSharePayload } from '../../utils/share';
                         </button>
                       </div>
                     } @else {
-                      <span class="pause-badge">INTERLUDE</span>
+                      <div class="time-slot">
+                        @if (item.durationMs != null) {
+                          <span class="time">~{{ format(item.durationMs) }}</span>
+                        }
+                        <input
+                          matInput
+                          class="pause-time-input"
+                          placeholder="M:SS"
+                          [ngModel]="pauseTimeDraft(item)"
+                          (ngModelChange)="onPauseTimeChange(list, item, $event)"
+                          (keydown.enter)="finishEdit()"
+                          aria-label="Estimated pause time"
+                          matTooltip="Estimated time (e.g. 2:30 or 1m)"
+                        />
+                      </div>
                     }
 
                     <button
@@ -178,6 +192,12 @@ import { encodeSharePayload } from '../../utils/share';
                       }
                     </div>
                   }
+                  @if (item.type === 'pause' && item.durationMs != null) {
+                    <div class="meta-row">
+                      <span class="muted small">Interlude</span>
+                      <span class="time">~{{ format(item.durationMs) }}</span>
+                    </div>
+                  }
                 </div>
 
                 @if (dragEnabled()) {
@@ -204,20 +224,49 @@ import { encodeSharePayload } from '../../utils/share';
       </div>
 
       <div class="list-footer">
-        <button mat-stroked-button (click)="addSong(list)" matTooltip="Add song">
+        <button
+          mat-icon-button
+          class="lock-toggle"
+          (click)="toggleDragMode()"
+          [matTooltip]="dragEnabled() ? 'Drag & drop is on — click to lock' : 'Drag & drop is locked — click to unlock'"
+          [attr.aria-label]="dragEnabled() ? 'Disable drag and drop' : 'Enable drag and drop'"
+          [attr.aria-pressed]="dragEnabled()"
+        >
+          <mat-icon>{{ dragEnabled() ? 'lock_open' : 'lock' }}</mat-icon>
+        </button>
+        <button
+          mat-stroked-button
+          (click)="addSong(list)"
+          [disabled]="!dragEnabled()"
+          matTooltip="Add song"
+        >
           <mat-icon>add</mat-icon> Song
         </button>
-        <button mat-stroked-button (click)="addPause(list)" matTooltip="Add pause">
+        <button
+          mat-stroked-button
+          (click)="addPause(list)"
+          [disabled]="!dragEnabled()"
+          matTooltip="Add pause"
+        >
           <mat-icon>add</mat-icon> Pause
         </button>
       </div>
 
       <div class="footer">
-        @if (totalMs(list) > 0) {
-          <span>Total time: <strong>{{ formatTotal(totalMs(list)) }}</strong></span>
-        } @else {
-          <span class="muted">Total: — (no times assigned)</span>
-        }
+        <div class="footer-times">
+          <div class="footer-row">
+            <span class="muted">Playing time:</span>
+            <span>{{ totalMs(list) > 0 ? formatTotal(totalMs(list)) : '—' }}</span>
+          </div>
+          <div class="footer-row">
+            <span class="muted">Interludes (~):</span>
+            <span>{{ pauseMs(list) > 0 ? '~' + formatTotal(pauseMs(list)) : '—' }}</span>
+          </div>
+          <div class="footer-row total">
+            <span>Total time:</span>
+            <strong>{{ formatTotal(totalMs(list) + pauseMs(list)) }}</strong>
+          </div>
+        </div>
         @if (auth.user()) {
           <span class="muted small">Synced with Google Drive</span>
         } @else {
@@ -533,6 +582,7 @@ import { encodeSharePayload } from '../../utils/share';
         display: flex;
         gap: 8px;
         justify-content: center;
+        align-items: center;
         margin-top: 16px;
         padding: 12px;
         background: #fff;
@@ -546,14 +596,48 @@ import { encodeSharePayload } from '../../utils/share';
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 16px;
         margin-top: 24px;
         padding: 12px 16px;
         background: #fff;
         border-radius: 8px;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        flex-wrap: wrap;
+      }
+      .footer-times {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .footer-row {
+        display: flex;
+        justify-content: flex-end;
+        gap: 12px;
+        font-size: 0.9rem;
+      }
+      .footer-row.total {
+        margin-top: 4px;
+        padding-top: 4px;
+        border-top: 1px solid rgba(0, 0, 0, 0.08);
+        font-size: 1rem;
+      }
+      .footer-row.total strong {
+        font-size: 1.15rem;
       }
       .small {
         font-size: 0.8rem;
+      }
+      .pause-time-input {
+        width: 72px;
+        padding: 4px 8px;
+        border: 1px solid rgba(0, 0, 0, 0.23);
+        border-radius: 4px;
+        font: inherit;
+        font-variant-numeric: tabular-nums;
+      }
+      .pause-time-input:focus {
+        outline: none;
+        border-color: #1976d2;
       }
     `,
   ],
@@ -745,6 +829,7 @@ export class SetlistEditorComponent implements OnInit {
   }
 
   format = formatDuration;
+  formatEstimated = formatEstimated;
   formatTotal = formatTotal;
   totalMs(list: Setlist): number {
     return list.items.reduce((acc, it) => {
@@ -752,12 +837,36 @@ export class SetlistEditorComponent implements OnInit {
       return acc;
     }, 0);
   }
+  pauseMs(list: Setlist): number {
+    return list.items.reduce((acc, it) => {
+      if (it.type === 'pause' && it.durationMs) return acc + it.durationMs;
+      return acc;
+    }, 0);
+  }
+  pauseTimeDraft(item: SetlistItem): string {
+    if (item.type !== 'pause' || item.durationMs == null) return '';
+    return formatDuration(item.durationMs);
+  }
+  onPauseTimeChange(list: Setlist, item: SetlistItem, value: string): void {
+    if (item.type !== 'pause') return;
+    const trimmed = value.trim();
+    if (!trimmed) {
+      this.setlists.setPauseDuration(list, item.id, null);
+      return;
+    }
+    const ms = parseManualDuration(trimmed);
+    if (ms != null) this.setlists.setPauseDuration(list, item.id, ms);
+  }
 
   private buildPrintHtml(list: Setlist): string {
     const rows = list.items
       .map((it) => {
         if (it.type === 'pause') {
-          return `<li class="pause-li"><span>${escape(it.title || 'Interlude')}</span></li>`;
+          const time =
+            it.durationMs != null
+              ? `<span class="time">~${formatDuration(it.durationMs)}</span>`
+              : '';
+          return `<li class="pause-li"><span>${escape(it.title || 'Interlude')}</span>${time}</li>`;
         }
         const time =
           it.durationMs != null
@@ -767,40 +876,45 @@ export class SetlistEditorComponent implements OnInit {
         return `<li><span class="title">${escape(it.title)}${artist}</span>${time}</li>`;
       })
       .join('');
-    const total = formatTotal(this.totalMs(list));
+    const playing = formatTotal(this.totalMs(list));
+    const interludes = this.pauseMs(list);
+    const total = formatTotal(this.totalMs(list) + interludes);
     return `<!doctype html><html><head><meta charset="utf-8">
 <title>${escape(list.title)}</title>
 <style>
   @page { margin: 1.5cm; }
-  body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #111; margin: 0; }
-  h1 { font-size: 1.6rem; margin: 0 0 8px; text-align: center; }
-  hr { border: 0; border-top: 1px solid #888; margin: 8px auto; width: 60%; }
-  ol.setlist { list-style: none; padding: 0; margin: 16px 0; }
+  body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #111; margin: 0; font-size: 20px; }
+  h1 { font-size: 2.2rem; margin: 0 0 12px; text-align: center; }
+  hr { border: 0; border-top: 1px solid #888; margin: 12px auto; width: 60%; }
+  ol.setlist { list-style: none; padding: 0; margin: 20px 0; }
   ol.setlist li {
     display: flex; justify-content: space-between; align-items: baseline;
-    padding: 8px 4px; border-bottom: 1px dotted #ccc;
-    font-size: 1.05rem;
+    padding: 10px 6px; border-bottom: 1px dotted #ccc;
+    font-size: 1.6rem;
   }
   ol.setlist .pause-li {
-    justify-content: center;
-    font-style: italic;
     color: #555;
     border-bottom: 1px dashed #bbb;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    font-size: 0.9rem;
+    font-size: 1.3rem;
   }
-  .title { flex: 1; }
-  .artist { color: #666; font-size: 0.9rem; font-style: italic; }
-  .time { font-variant-numeric: tabular-nums; font-weight: 500; }
-  .total { text-align: right; margin-top: 24px; font-size: 1rem; }
-  .total strong { font-size: 1.2rem; }
+  .title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { color: #666; font-size: 1.1rem; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .totals { margin-top: 28px; font-size: 1.3rem; }
+  .totals .row { display: flex; justify-content: flex-end; gap: 14px; padding: 6px 0; }
+  .totals .row strong { font-size: 1.6rem; }
 </style></head>
 <body>
   <h1>${escape(list.title)}</h1>
   <hr/>
   <ol class="setlist">${rows}</ol>
-  <div class="total">Total time: <strong>${escape(total)}</strong></div>
+  <div class="totals">
+    <div class="row"><span>Playing time:</span><strong>${escape(playing)}</strong></div>
+    <div class="row"><span>Interludes (~):</span><strong>${interludes > 0 ? '~' + escape(formatTotal(interludes)) : '—'}</strong></div>
+    <div class="row"><span>Total time:</span><strong>${escape(total)}</strong></div>
+  </div>
 </body></html>`;
   }
 }

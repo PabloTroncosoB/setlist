@@ -10,6 +10,11 @@ export function formatDuration(ms: number | undefined | null): string {
   return `${minutes}:${pad(seconds)}`;
 }
 
+export function formatEstimated(ms: number | undefined | null): string {
+  const base = formatDuration(ms);
+  return base ? `~${base}` : '';
+}
+
 export function formatTotal(ms: number): string {
   if (ms <= 0) return '0m';
   const totalSeconds = Math.round(ms / 1000);

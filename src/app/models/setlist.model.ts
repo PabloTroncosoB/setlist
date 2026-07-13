@@ -11,6 +11,7 @@ export type Pause = {
   id: string;
   type: 'pause';
   title: string;
+  durationMs?: number;
 };
 
 export type SetlistItem = Song | Pause;

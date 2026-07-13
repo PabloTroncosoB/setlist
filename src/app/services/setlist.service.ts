@@ -86,6 +86,7 @@ export class SetlistService {
         type: 'pause',
         title: it.title || NEW_PAUSE_TITLE,
       };
+      if (it.durationMs !== undefined) pause.durationMs = it.durationMs;
       return pause;
     });
     const list: Setlist = {
@@ -173,6 +174,19 @@ export class SetlistService {
       if (it.id !== pauseId) return it;
       if (it.type !== 'pause') return it;
       return { ...it, title } as Pause;
+    });
+    this.touch({ ...setlist, items: next });
+  }
+
+  setPauseDuration(setlist: Setlist, pauseId: string, ms: number | null): void {
+    const next = setlist.items.map((it) => {
+      if (it.id !== pauseId) return it;
+      if (it.type !== 'pause') return it;
+      if (ms == null) {
+        const { durationMs: _drop, ...rest } = it;
+        return rest as Pause;
+      }
+      return { ...it, durationMs: ms } as Pause;
     });
     this.touch({ ...setlist, items: next });
   }

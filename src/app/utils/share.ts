@@ -2,7 +2,7 @@ import { Setlist } from '../models/setlist.model';
 
 export type ShareItem =
   | { type: 'song'; title: string; artist?: string; durationMs?: number }
-  | { type: 'pause'; title: string };
+  | { type: 'pause'; title: string; durationMs?: number };
 
 export type SharePayload = {
   title: string;
@@ -19,7 +19,9 @@ export function encodeSharePayload(setlist: Setlist): string {
         if (it.durationMs !== undefined) item.durationMs = it.durationMs;
         return item;
       }
-      return { type: 'pause', title: it.title };
+      const pauseItem: ShareItem = { type: 'pause', title: it.title };
+      if (it.durationMs !== undefined) pauseItem.durationMs = it.durationMs;
+      return pauseItem;
     }),
   };
   const json = JSON.stringify(payload);
