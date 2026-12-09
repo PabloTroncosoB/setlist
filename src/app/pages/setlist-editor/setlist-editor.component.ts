@@ -77,6 +77,13 @@ import { encodeSharePayload } from '../../utils/share';
             <mat-icon class="edit-icon">edit</mat-icon>
           </button>
         }
+        <button
+          mat-stroked-button
+          (click)="copyPlainText(list)"
+          matTooltip="Copy song names as plain text"
+        >
+          <mat-icon>content_copy</mat-icon> Copy
+        </button>
         <button mat-stroked-button (click)="share(list)" matTooltip="Copy share link">
           <mat-icon>share</mat-icon> Share
         </button>
@@ -811,6 +818,24 @@ export class SetlistEditorComponent implements OnInit {
       } catch {
       }
     }, 250);
+  }
+
+  async copyPlainText(list: Setlist): Promise<void> {
+    const lines = list.items
+      .filter((it) => it.type === 'song')
+      .map((it) => it.title.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      this.snack.open('Add at least one song to copy.', 'OK', { duration: 2200 });
+      return;
+    }
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      this.snack.open('Song list copied to clipboard', 'OK', { duration: 1800 });
+    } catch {
+      window.prompt('Copy song list:', text);
+    }
   }
 
   async share(list: Setlist): Promise<void> {
